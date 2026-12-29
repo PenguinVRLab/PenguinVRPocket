@@ -1,0 +1,53 @@
+diff --git a/src/xrt/drivers/android/android_sensors.c b/src/xrt/drivers/android/android_sensors.c
+--- a/src/xrt/drivers/android/android_sensors.c
++++ b/src/xrt/drivers/android/android_sensors.c
+@@ -152,11 +152,16 @@ android_sensor_callback(ASensorEvent *ev
+ 
+ 	switch (event->type) {
+ 	case ASENSOR_TYPE_ACCELEROMETER: {
+-		accel.x = event->acceleration.y;
+-		accel.y = -event->acceleration.x;
++		accel.x = -event->acceleration.y;
++		accel.y = event->acceleration.x;
+ 		accel.z = event->acceleration.z;
+ 
+ 		ANDROID_TRACE(d, "accel %" PRId64 " %.2f %.2f %.2f", event->timestamp, accel.x, accel.y, accel.z);
++
++		os_mutex_lock(&d->lock);
++		d->last_accel = accel;
++		d->have_accel = true;
++		os_mutex_unlock(&d->lock);
+ 		break;
+ 	}
+ 	case ASENSOR_TYPE_GYROSCOPE: {
+@@ -166,13 +171,14 @@ android_sensor_callback(ASensorEvent *ev
+ 
+ 		ANDROID_TRACE(d, "gyro %" PRId64 " %.2f %.2f %.2f", event->timestamp, gyro.x, gyro.y, gyro.z);
+ 
+-		// TODO: Make filter handle accelerometer
+-		struct xrt_vec3 null_accel = XRT_VEC3_ZERO;
+-
+ 		// Lock last and the fusion.
+ 		os_mutex_lock(&d->lock);
+ 
+-		m_imu_3dof_update(&d->fusion, event->timestamp, &null_accel, &gyro);
++		struct xrt_vec3 accel_for_fusion = XRT_VEC3_ZERO;
++		if (d->have_accel) {
++			accel_for_fusion = d->last_accel;
++		}
++		m_imu_3dof_update(&d->fusion, event->timestamp, &accel_for_fusion, &gyro);
+ 
+ 		// Now done.
+ 		os_mutex_unlock(&d->lock);
+diff --git a/src/xrt/drivers/android/android_sensors.h b/src/xrt/drivers/android/android_sensors.h
+--- a/src/xrt/drivers/android/android_sensors.h
++++ b/src/xrt/drivers/android/android_sensors.h
+@@ -41,6 +41,8 @@ struct android_device
+ 		//! Lock for last and fusion.
+ 		struct os_mutex lock;
+ 		struct m_imu_3dof fusion;
++		struct xrt_vec3 last_accel;
++		bool have_accel;
+ 	};
+ 
+ 	enum u_logging_level log_level;
