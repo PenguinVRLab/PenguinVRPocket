@@ -199,7 +199,8 @@ stream_defoveator::stream_defoveator(
         device(device),
         physical_device(physical_device),
         output_images(std::move(output_images_)),
-        output_extent(output_extent)
+        output_extent(output_extent),
+        stale_area(output_images.size() * view_count, {output_extent.width, output_extent.height})
 {
 	// Create renderpass
 	vk::AttachmentDescription attachment{
@@ -207,6 +208,7 @@ stream_defoveator::stream_defoveator(
 	        .samples = vk::SampleCountFlagBits::e1,
 	        .loadOp = vk::AttachmentLoadOp::eDontCare,
 	        .storeOp = vk::AttachmentStoreOp::eStore,
+	        .initialLayout = vk::ImageLayout::eColorAttachmentOptimal,
 	        .finalLayout = vk::ImageLayout::eColorAttachmentOptimal,
 	};
 
@@ -301,6 +303,28 @@ static size_t required_vertices(const wivrn::to_headset::foveation_parameter & p
 	return (2 * (p.x.size() + 1) + 1) * p.y.size();
 }
 
+static void wipe_stale_area(vk::raii::CommandBuffer & command_buffer, const stream_stale_area::plan & area)
+{
+	const vk::ClearAttachment black{
+	        .aspectMask = vk::ImageAspectFlagBits::eColor,
+	        .colorAttachment = 0,
+	        .clearValue = vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{0, 0, 0, 0}}},
+	};
+	for (size_t i = 0; i < area.wipe_count; ++i)
+	{
+		const auto & r = area.wipe[i];
+		const vk::ClearRect rect{
+		        .rect = {
+		                .offset = {int32_t(r.x), int32_t(r.y)},
+		                .extent = {r.width, r.height},
+		        },
+		        .baseArrayLayer = 0,
+		        .layerCount = 1,
+		};
+		command_buffer.clearAttachments(black, rect);
+	}
+}
+
 void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
                                   const std::array<wivrn::to_headset::foveation_parameter, 2> & foveation,
                                   const std::array<input, 2> & inputs,
@@ -322,22 +346,6 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		assert(py.size() % 2 == 1);
 		const int n_ratio_y = (py.size() - 1) / 2;
 		const int n_ratio_x = (px.size() - 1) / 2;
-
-		command_buffer.setScissor(
-		        0,
-		        vk::Rect2D{
-		                .extent = {.width = uint32_t(out_size.width), .height = uint32_t(out_size.height)},
-		        });
-		command_buffer.setViewport(
-		        0,
-		        vk::Viewport{
-		                .x = 0,
-		                .y = 0,
-		                .width = float(out_size.width),
-		                .height = float(out_size.height),
-		                .minDepth = 0,
-		                .maxDepth = 1,
-		        });
 
 		glm::uvec2 in(0);
 		glm::vec2 out(-0.5 * out_size.width, -0.5 * out_size.height); // pixel coordinates
@@ -382,14 +390,28 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 
 	for (size_t view = 0; view < view_count; ++view)
 	{
+		const auto picture = defoveated_size(foveation[view]);
+		const auto area = stale_area.draw(destination * view_count + view, {uint32_t(picture.width), uint32_t(picture.height)});
+
+		if (not area.has_area())
+			continue;
+
 		vk::RenderPassBeginInfo begin_info{
 		        .renderPass = *renderpass,
 		        .framebuffer = *framebuffers[destination * view_count + view],
 		        .renderArea = {
 		                .offset = {0, 0},
-		                .extent = output_extent,
+		                .extent = {area.render_area.width, area.render_area.height},
 		        },
 		};
+
+		command_buffer.beginRenderPass(begin_info, vk::SubpassContents::eInline);
+		wipe_stale_area(command_buffer, area);
+		if (not area.has_picture())
+		{
+			command_buffer.endRenderPass();
+			continue;
+		}
 
 		const auto & input = inputs[view];
 		auto & pipeline = ensure_pipeline(view, input.sampler_rgb, input.sampler_a);
@@ -432,7 +454,21 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 
 		device.updateDescriptorSets(descriptor_writes, {});
 
-		command_buffer.beginRenderPass(begin_info, vk::SubpassContents::eInline);
+		command_buffer.setScissor(
+		        0,
+		        vk::Rect2D{
+		                .extent = {.width = area.picture.width, .height = area.picture.height},
+		        });
+		command_buffer.setViewport(
+		        0,
+		        vk::Viewport{
+		                .x = 0,
+		                .y = 0,
+		                .width = float(picture.width),
+		                .height = float(picture.height),
+		                .minDepth = 0,
+		                .maxDepth = 1,
+		        });
 		command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline.pipeline);
 		command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *pipeline.layout, 0, pipeline.ds, {});
 		command_buffer.pushConstants<vert_pc>(*pipeline.layout, vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, pc);

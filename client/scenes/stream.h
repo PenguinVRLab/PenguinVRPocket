@@ -24,16 +24,20 @@
 #include "audio/audio.h"
 #include "configuration.h"
 #include "decoder/shard_accumulator.h"
+#include "external_gamepad.h"
 #include "foveation.h"
 #include "render/imgui_impl.h"
 #include "scene.h"
 #include "scenes/input_profile.h"
+#include "stream_blank_frames.h"
 #include "stream_defoveator.h"
 #include "utils/thread_safe.h"
 #include "wifi_lock.h"
 #include "wivrn_client.h"
 #include "wivrn_packets.h"
 #include "xr/space.h"
+#include <utility>
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -141,6 +145,7 @@ private:
 	std::vector<std::tuple<device_id, XrAction, XrActionType>> input_actions;
 
 	std::atomic<state> state_ = state::initializing;
+	std::atomic<bool> player_exit = false;
 
 	void set_state(state new_state)
 	{
@@ -248,6 +253,24 @@ public:
 	void on_focused() override;
 	void on_unfocused() override;
 	void on_xr_event(const xr::event &) override;
+	void on_xr_event_unguarded(const xr::event &);
+	void leave_if_connection_lost(const std::exception &);
+	static bool is_connection_lost(const std::exception &);
+
+	template <typename T>
+	bool send_control_or_leave(T && packet)
+	{
+		try
+		{
+			network_session->send_control(std::forward<T>(packet));
+			return true;
+		}
+		catch (const std::exception & e)
+		{
+			leave_if_connection_lost(e);
+			return false;
+		}
+	}
 	void on_battery_update(battery::device device, const battery::battery_status &) override;
 
 	bool on_input_key_down(uint8_t key_code) override;
@@ -256,6 +279,8 @@ public:
 	bool on_input_button_down(uint8_t button) override;
 	bool on_input_button_up(uint8_t button) override;
 	bool on_input_scroll(float h, float v) override;
+	void on_input_gamepad_raw_key(int32_t android_keycode, bool pressed) override;
+	void on_input_gamepad_raw_axes(const external_gamepad::android_axes & axes) override;
 
 	void operator()(to_headset::crypto_handshake &&) {};
 	void operator()(to_headset::pin_check_2 &&) {};
@@ -293,6 +318,15 @@ public:
 	}
 
 	void exit();
+	void exit_by_player()
+	{
+		player_exit = true;
+		exit();
+	}
+	bool exited_by_player() const
+	{
+		return player_exit;
+	}
 	void start_application(std::string appid);
 
 	static meta & get_meta_scene();
@@ -302,6 +336,15 @@ private:
 	void process_packets();
 	void tracking();
 	void read_actions();
+
+	external_gamepad::pad external_pad;
+	external_gamepad::rumble external_rumble;
+	stream_blank_frames::account blank_frames;
+	void poll_external_gamepad();
+	void add_external_gamepad(from_headset::inputs & inputs);
+	bool external_gamepad_present() const;
+	bool rumble_external_gamepad(const to_headset::haptics & haptics);
+	void play_external_rumble();
 
 	void on_interaction_profile_changed(const XrEventDataInteractionProfileChanged &);
 	void send_derived_pose();

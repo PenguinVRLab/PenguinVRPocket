@@ -20,6 +20,7 @@
 
 #include "image_loader.h"
 #include "render/growable_descriptor_pool.h"
+#include "utils/button_edges.h"
 #include "utils/cache.h"
 #include "utils/mapped_file.h"
 #include "utils/thread_safe.h"
@@ -32,6 +33,8 @@
 #include <imgui.h>
 #include <implot.h>
 #include <inplace_vector.hpp>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -198,6 +201,22 @@ private:
 	ImGuiID hovered_item = 0;      // Hovered item in the current frame, reset at the beginning of the frame
 	ImGuiID hovered_item_prev = 0; // Hovered item at the previous frame
 
+	struct external_pointer_state
+	{
+		bool active = false;
+		std::optional<ImVec2> position;
+		ImVec2 pending_delta{0, 0};
+		ImVec2 velocity{0, 0};
+		ImVec2 pending_scroll{0, 0};
+		ImVec2 scroll_velocity{0, 0};
+		button_edges button;
+		int escape_edges = 0;
+		bool modal_popup_last_frame = false;
+	};
+	external_pointer_state external_pointer;
+	std::unique_ptr<std::mutex> external_pointer_lock = std::make_unique<std::mutex>();
+	void apply_external_pointer();
+
 #if WIVRN_SHOW_IMGUI_DEMO_WINDOW
 	bool show_demo_window = true;
 #endif
@@ -254,6 +273,13 @@ public:
 	void set_controllers_enabled(bool value);
 	// anchor, if set, positions the tooltip above that display point instead of above the last item's rect
 	void tooltip(std::string_view text, std::optional<ImVec2> anchor = std::nullopt);
+
+	void external_pointer_move(float dx, float dy);
+	void external_pointer_set_velocity(float vx, float vy);
+	void external_pointer_scroll(float h, float v);
+	void external_pointer_set_scroll_velocity(float h, float v);
+	void external_pointer_button(bool pressed);
+	void external_pointer_escape();
 	std::array<bool, 2> is_aim_interaction() const
 	{
 		return {aim_interaction[0] == 1, aim_interaction[1] == 1};

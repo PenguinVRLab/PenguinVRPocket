@@ -124,6 +124,7 @@ void Java_org_meumeu_wivrn_MainActivity_onRequestPermissionsResult(
 	size_t nb_permissions = std::min(env->GetArrayLength(permissions), env->GetArrayLength(grant_results));
 
 	jint * results = env->GetIntArrayElements(grant_results, nullptr);
+	bool answered = false;
 
 	for (size_t i = 0; i < nb_permissions; ++i)
 	{
@@ -133,6 +134,7 @@ void Java_org_meumeu_wivrn_MainActivity_onRequestPermissionsResult(
 
 		if (permission == callback.first)
 		{
+			answered = true;
 			callback.second(results[i] == 0);
 		}
 
@@ -140,4 +142,10 @@ void Java_org_meumeu_wivrn_MainActivity_onRequestPermissionsResult(
 	}
 
 	env->ReleaseIntArrayElements(grant_results, results, 0);
+
+	if (not answered)
+	{
+		spdlog::info("Permission {}: the request was cancelled; taken as not granted", callback.first);
+		callback.second(false);
+	}
 }

@@ -216,6 +216,8 @@ void scenes::stream::read_actions()
 		}
 	}
 
+	add_external_gamepad(inputs);
+
 	try
 	{
 		network_session->send_stream(std::move(inputs));
@@ -244,6 +246,8 @@ void scenes::stream::operator()(to_headset::haptics && haptics)
 				break;
 		}
 	}
+	else if (rumble_external_gamepad(haptics))
+		return;
 	auto range = haptics_actions.equal_range(haptics.id);
 	for (auto it = range.first; it != range.second; ++it)
 	{

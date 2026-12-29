@@ -171,7 +171,7 @@ void scenes::stream::operator()(to_headset::running_applications && apps)
 
 void scenes::stream::start_application(std::string appid)
 {
-	network_session->send_control(wivrn::from_headset::start_app{
+	send_control_or_leave(wivrn::from_headset::start_app{
 	        .app_id = std::move(appid),
 	});
 }

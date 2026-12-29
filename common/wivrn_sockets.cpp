@@ -19,6 +19,8 @@
 
 #include "wivrn_sockets.h"
 
+#include "tcp_liveness.h"
+
 #include "crypto.h"
 #include <algorithm>
 #include <arpa/inet.h>
@@ -106,7 +108,6 @@ void wivrn::UDP::subscribe_multicast(in6_addr address)
 
 	if (setsockopt(fd, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, &subscribe, sizeof(subscribe)) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
 }
@@ -120,7 +121,6 @@ void wivrn::UDP::unsubscribe_multicast(in6_addr address)
 
 	if (setsockopt(fd, IPPROTO_IPV6, IPV6_DROP_MEMBERSHIP, &subscribe, sizeof(subscribe)) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
 }
@@ -149,9 +149,10 @@ void wivrn::TCP::init()
 	int nodelay = 1;
 	if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
+
+	enable_tcp_liveness(fd);
 
 	mutex = std::make_unique<std::mutex>();
 }
@@ -163,16 +164,26 @@ wivrn::TCP::TCP(int fd)
 	init();
 }
 
+static void limit_connect_time(int fd)
+{
+#ifdef TCP_SYNCNT
+	int syn_retries = 2;
+	setsockopt(fd, IPPROTO_TCP, TCP_SYNCNT, &syn_retries, sizeof(syn_retries));
+#else
+	(void)fd;
+#endif
+}
+
 wivrn::TCP::TCP(sockaddr_in6 sa)
 {
 	fd = socket(AF_INET6, SOCK_STREAM, 0);
 	if (fd < 0)
 		throw std::system_error{errno, std::generic_category()};
 	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	limit_connect_time(fd);
 
 	if (connect(fd, (sockaddr *)&sa, sizeof(sa)) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
 
@@ -185,10 +196,10 @@ wivrn::TCP::TCP(sockaddr_in sa)
 	if (fd < 0)
 		throw std::system_error{errno, std::generic_category()};
 	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	limit_connect_time(fd);
 
 	if (connect(fd, (sockaddr *)&sa, sizeof(sa)) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
 
@@ -207,7 +218,6 @@ wivrn::TCPListener::TCPListener(int port)
 	int reuse_addr = 1;
 	if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse_addr, sizeof(reuse_addr)) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
 
@@ -218,14 +228,12 @@ wivrn::TCPListener::TCPListener(int port)
 
 	if (bind(fd, (sockaddr *)&addr, sizeof(addr)) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
 
 	int backlog = 1;
 	if (listen(fd, backlog) < 0)
 	{
-		::close(fd);
 		throw std::system_error{errno, std::generic_category()};
 	}
 }
