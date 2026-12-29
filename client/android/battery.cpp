@@ -21,6 +21,7 @@
 #include "battery.h"
 #include "android/jnipp.h"
 #include "application.h"
+#include "utils/contain_exceptions.h"
 
 #include <mutex>
 #include <spdlog/spdlog.h>
@@ -35,7 +36,7 @@ battery::battery(xr::instance & instance, xr::session & session, jobject activit
 	ctx.call<jni::object<"android/content/Intent">>("registerReceiver", bat_receiver, jni::new_object<"android/content/IntentFilter">(jni::string{"android.intent.action.BATTERY_CHANGED"}));
 }
 
-extern "C" void Java_org_meumeu_wivrn_BroadcastReceiver_onReceive(JNIEnv * env, jobject instance, jobject ctxt_obj, jobject intent_obj)
+static void on_battery_broadcast(JNIEnv * env, jobject intent_obj)
 {
 	jni::jni_thread::setup_thread(env);
 	jni::object<"android/content/Intent"> intent{intent_obj};
@@ -66,4 +67,11 @@ extern "C" void Java_org_meumeu_wivrn_BroadcastReceiver_onReceive(JNIEnv * env, 
 	                .charge = charge,
 	                .charging = charging,
 	        });
+}
+
+extern "C" void Java_org_meumeu_wivrn_BroadcastReceiver_onReceive(JNIEnv * env, jobject instance, jobject ctxt_obj, jobject intent_obj)
+{
+	utils::contain_exceptions(
+	        [&] { on_battery_broadcast(env, intent_obj); },
+	        [](const char * what) { spdlog::warn("battery broadcast not handled: {}", what); });
 }

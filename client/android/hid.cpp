@@ -1,6 +1,9 @@
 #include "hid.h"
 
 #include "scene.h"
+#include "scenes/external_gamepad.h"
+#include <cmath>
+#include <optional>
 #include <spdlog/spdlog.h>
 
 #define NUM_KEYCODES 226
@@ -245,6 +248,166 @@ uint8_t key_code_to_vk(int16_t key_code)
 	return KEYCODE_TO_VK[key_code];
 }
 
+static bool has_source(int32_t src, int32_t wanted)
+{
+	return (src & wanted) == wanted;
+}
+
+static bool is_gamepad_source(int32_t src)
+{
+	return has_source(src, AINPUT_SOURCE_GAMEPAD) or has_source(src, AINPUT_SOURCE_JOYSTICK) or has_source(src, AINPUT_SOURCE_DPAD);
+}
+
+static bool is_gamepad_button_keycode(int32_t keycode)
+{
+	return (keycode >= AKEYCODE_BUTTON_A and keycode <= AKEYCODE_BUTTON_MODE) or
+	       (keycode >= AKEYCODE_BUTTON_1 and keycode <= AKEYCODE_BUTTON_16);
+}
+
+bool android_hid::input_handler::handle_gamepad_key(scene * current_scene, AInputEvent * event)
+{
+	const int32_t keycode = AKeyEvent_getKeyCode(event);
+	const int32_t action = AKeyEvent_getAction(event);
+
+	if (action != AKEY_EVENT_ACTION_DOWN and action != AKEY_EVENT_ACTION_UP)
+		return true;
+	if (action == AKEY_EVENT_ACTION_DOWN and AKeyEvent_getRepeatCount(event) > 0)
+		return true;
+
+	const bool pressed = action == AKEY_EVENT_ACTION_DOWN;
+
+	current_scene->on_input_gamepad_raw_key(keycode, pressed);
+
+	std::optional<scene::gamepad_button> button;
+	switch (keycode)
+	{
+		case AKEYCODE_BUTTON_A:
+		case AKEYCODE_BUTTON_R2:
+		case AKEYCODE_BUTTON_Z:
+		case AKEYCODE_DPAD_CENTER:
+			button = scene::gamepad_button::a;
+			break;
+		case AKEYCODE_BUTTON_B:
+			button = scene::gamepad_button::b;
+			break;
+		case AKEYCODE_BUTTON_X:
+			button = scene::gamepad_button::x;
+			break;
+		case AKEYCODE_BUTTON_Y:
+			button = scene::gamepad_button::y;
+			break;
+		case AKEYCODE_BUTTON_L1:
+			button = scene::gamepad_button::l1;
+			break;
+		case AKEYCODE_BUTTON_R1:
+			button = scene::gamepad_button::r1;
+			break;
+		case AKEYCODE_BUTTON_START:
+			button = scene::gamepad_button::start;
+			break;
+		case AKEYCODE_BUTTON_SELECT:
+			button = scene::gamepad_button::select;
+			break;
+		case AKEYCODE_DPAD_UP:
+			button = scene::gamepad_button::dpad_up;
+			break;
+		case AKEYCODE_DPAD_DOWN:
+			button = scene::gamepad_button::dpad_down;
+			break;
+		case AKEYCODE_DPAD_LEFT:
+			button = scene::gamepad_button::dpad_left;
+			break;
+		case AKEYCODE_DPAD_RIGHT:
+			button = scene::gamepad_button::dpad_right;
+			break;
+		default:
+			break;
+	}
+
+	if (pressed)
+		spdlog::debug("gamepad key {} (source {:#x}, device {}) -> {}",
+		              keycode,
+		              AInputEvent_getSource(event),
+		              AInputEvent_getDeviceId(event),
+		              button ? int(*button) : -1);
+
+	if (button)
+		current_scene->on_input_gamepad_button(*button, pressed);
+
+	return true;
+}
+
+bool android_hid::input_handler::handle_gamepad_motion(scene * current_scene, AInputEvent * event)
+{
+	if ((AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK) != AMOTION_EVENT_ACTION_MOVE)
+		return true;
+
+	auto axis = [&](int32_t a) { return AMotionEvent_getAxisValue(event, a, 0); };
+
+	float right_x = axis(AMOTION_EVENT_AXIS_Z);
+	float right_y = axis(AMOTION_EVENT_AXIS_RZ);
+	if (std::abs(axis(AMOTION_EVENT_AXIS_RX)) > std::abs(right_x))
+		right_x = axis(AMOTION_EVENT_AXIS_RX);
+	if (std::abs(axis(AMOTION_EVENT_AXIS_RY)) > std::abs(right_y))
+		right_y = axis(AMOTION_EVENT_AXIS_RY);
+
+	current_scene->on_input_gamepad_raw_axes({
+	        .x = axis(AMOTION_EVENT_AXIS_X),
+	        .y = axis(AMOTION_EVENT_AXIS_Y),
+	        .z = axis(AMOTION_EVENT_AXIS_Z),
+	        .rz = axis(AMOTION_EVENT_AXIS_RZ),
+	        .rx = axis(AMOTION_EVENT_AXIS_RX),
+	        .ry = axis(AMOTION_EVENT_AXIS_RY),
+	        .hat_x = axis(AMOTION_EVENT_AXIS_HAT_X),
+	        .hat_y = axis(AMOTION_EVENT_AXIS_HAT_Y),
+	        .ltrigger = axis(AMOTION_EVENT_AXIS_LTRIGGER),
+	        .rtrigger = axis(AMOTION_EVENT_AXIS_RTRIGGER),
+	        .brake = axis(AMOTION_EVENT_AXIS_BRAKE),
+	        .gas = axis(AMOTION_EVENT_AXIS_GAS),
+	});
+
+	current_scene->on_input_gamepad_axes(
+	        axis(AMOTION_EVENT_AXIS_X),
+	        axis(AMOTION_EVENT_AXIS_Y),
+	        right_x,
+	        right_y,
+	        axis(AMOTION_EVENT_AXIS_HAT_X),
+	        axis(AMOTION_EVENT_AXIS_HAT_Y));
+
+	return true;
+}
+
+bool android_hid::input_handler::handle_touchpad_motion(scene * current_scene, AInputEvent * event)
+{
+	const float x = AMotionEvent_getX(event, 0);
+	const float y = AMotionEvent_getY(event, 0);
+
+	switch (AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK)
+	{
+		case AMOTION_EVENT_ACTION_DOWN:
+			touchpad_tracking = true;
+			touchpad_x = x;
+			touchpad_y = y;
+			return true;
+		case AMOTION_EVENT_ACTION_MOVE:
+			if (touchpad_tracking)
+			{
+				const float dx = x - touchpad_x;
+				const float dy = y - touchpad_y;
+				touchpad_x = x;
+				touchpad_y = y;
+				return current_scene->on_input_mouse_move(dx, dy);
+			}
+			return true;
+		case AMOTION_EVENT_ACTION_UP:
+		case AMOTION_EVENT_ACTION_CANCEL:
+			touchpad_tracking = false;
+			return true;
+		default:
+			return false;
+	}
+}
+
 bool android_hid::input_handler::handle_input(scene * current_scene, AInputEvent * event)
 {
 	const int32_t type = AInputEvent_getType(event);
@@ -252,9 +415,8 @@ bool android_hid::input_handler::handle_input(scene * current_scene, AInputEvent
 
 	if (type == AINPUT_EVENT_TYPE_KEY)
 	{
-		// Gamepad input is read through the OpenXR microsoft/xbox_controller profile, not here.
-		if ((src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD)
-			return false;
+		if (is_gamepad_source(src) or is_gamepad_button_keycode(AKeyEvent_getKeyCode(event)))
+			return handle_gamepad_key(current_scene, event);
 
 		int32_t flags = AKeyEvent_getFlags(event);
 		if ((flags & AKEY_EVENT_FLAG_SOFT_KEYBOARD) != 0)
@@ -291,12 +453,17 @@ bool android_hid::input_handler::handle_input(scene * current_scene, AInputEvent
 
 	if (type == AINPUT_EVENT_TYPE_MOTION)
 	{
-		// Gamepad axes are read through the OpenXR microsoft/xbox_controller profile, not here.
-		if ((src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK)
-			return false;
+		if (has_source(src, AINPUT_SOURCE_JOYSTICK))
+			return handle_gamepad_motion(current_scene, event);
 
+		if (has_source(src, AINPUT_SOURCE_TOUCHPAD))
+		{
+			int32_t masked = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
+			if (masked != AMOTION_EVENT_ACTION_BUTTON_PRESS and masked != AMOTION_EVENT_ACTION_BUTTON_RELEASE)
+				return handle_touchpad_motion(current_scene, event);
+		}
 		// don't care about absolute mouse due to mapping difficulties
-		if ((src & AINPUT_SOURCE_MOUSE_RELATIVE) == 0)
+		else if ((src & AINPUT_SOURCE_MOUSE_RELATIVE) == 0)
 			return false;
 
 		int32_t actionMasked = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;

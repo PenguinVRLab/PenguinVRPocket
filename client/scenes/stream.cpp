@@ -243,6 +243,7 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 {
 	std::shared_ptr<stream> self{new stream{std::move(server_name), parent_scene}};
 	self->network_session = std::move(network_session);
+	self->poll_external_gamepad();
 
 	self->network_session->send_control([&]() {
 		from_headset::headset_info_packet info{
@@ -843,6 +844,16 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	std::shared_lock lock(decoder_mutex);
 	if (not frame_state.shouldRender or decoders[0].empty() or decoders[1].empty() or state_ == state::shutdown)
 	{
+		{
+			using why = stream_blank_frames::reason;
+			const auto now = stream_blank_frames::clock::now();
+			blank_frames.no_picture(state_ == state::shutdown ? why::shutting_down : not frame_state.shouldRender ? why::not_asked
+			                                                                        : decoders[0].empty()         ? why::left_no_frame
+			                                                                                                      : why::right_no_frame,
+			                        now);
+			if (auto said = blank_frames.line(now))
+				spdlog::warn("{}", *said);
+		}
 		// TODO: stop/restart video stream
 		session.begin_frame();
 		session.end_frame(frame_state.predictedDisplayTime, {});
@@ -851,7 +862,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 
 	if (state_ == state::stalled)
 	{
-		network_session->send_control(from_headset::get_application_list{
+		send_control_or_leave(from_headset::get_application_list{
 		        .language = application::get_messages_info().language,
 		        .country = application::get_messages_info().country,
 		        .variant = application::get_messages_info().variant,
@@ -888,6 +899,13 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	// Search for frame with desired display time on all decoders
 	// If no such frame exists, use the latest frame for each decoder
 	current_blit_handles = common_frame(frame_state.predictedDisplayTime);
+	{
+		const auto now = stream_blank_frames::clock::now();
+		const auto & shown = current_blit_handles[0] ? current_blit_handles[0] : current_blit_handles[1];
+		blank_frames.picture(bool(current_blit_handles[0]), bool(current_blit_handles[1]), shown ? shown->feedback.frame_index : 0, now);
+		if (auto said = blank_frames.line(now))
+			spdlog::warn("{}", *said);
+	}
 	std::array<XrPosef, view_count> pose;
 	std::array<XrFovf, view_count> fov{};
 	std::array<bool, view_count> valid_fov{};
@@ -1211,6 +1229,11 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		}
 	}
 
+	else
+	{
+		blank_frames.not_submitted();
+	}
+
 	// Network operations may be blocking, do them once everything was submitted
 	{
 		// Keep a copy of the feedback packets as they can be modified if they're encrypted
@@ -1497,7 +1520,7 @@ std::optional<std::string> scenes::stream::pop_stream_error()
 	return err;
 }
 
-void scenes::stream::on_xr_event(const xr::event & event)
+void scenes::stream::on_xr_event_unguarded(const xr::event & event)
 {
 	switch (event.header.type)
 	{
@@ -1572,7 +1595,7 @@ bool scenes::stream::forward_hid_input(from_headset::hid::input_t packet, bool d
 	// hid_forwarding is whether the server permits it; device_enabled is the headset toggle.
 	if (not hid_forwarding or not device_enabled)
 		return false;
-	network_session->send_control(from_headset::hid::input{packet});
+	send_control_or_leave(from_headset::hid::input{packet});
 	return true;
 }
 

@@ -816,6 +816,11 @@ void imgui_context::new_frame(XrTime display_time)
 		controller.second = next_state;
 	}
 
+	if (new_focused_controller == (size_t)-1)
+		apply_external_pointer();
+	else
+		io.MouseDrawCursor = false;
+
 	// Start the Dear ImGui frame
 	ImGui_ImplVulkan_NewFrame();
 
@@ -843,8 +848,11 @@ std::vector<std::pair<int, XrCompositionLayerQuad>> imgui_context::end_frame()
 	if (hovered_item != hovered_item_prev && hovered_item != 0)
 	{
 		size_t controller = get_focused_controller();
-		if (auto haptic_output = controllers[controller].first.haptic_output; haptic_output != XR_NULL_HANDLE)
-			application::haptic_start(haptic_output, XR_NULL_PATH, 10'000'000, 1000, 1);
+		if (controller < controllers.size())
+		{
+			if (auto haptic_output = controllers[controller].first.haptic_output; haptic_output != XR_NULL_HANDLE)
+				application::haptic_start(haptic_output, XR_NULL_PATH, 10'000'000, 1000, 1);
+		}
 	}
 
 	vk::Image destination = swapchain.image(image_index);
@@ -1227,6 +1235,126 @@ void imgui_context::set_current()
 void imgui_context::set_controllers_enabled(bool value)
 {
 	controllers_enabled = value;
+}
+
+static constexpr float external_cursor_scale = 3.0f;
+
+void imgui_context::apply_external_pointer()
+{
+	std::lock_guard lock(*external_pointer_lock);
+	auto & p = external_pointer;
+
+	if (not p.active)
+	{
+		io.MouseDrawCursor = false;
+		return;
+	}
+
+	ImGuiWindow * modal_popup = ImGui::GetTopMostAndVisiblePopupModal();
+	const viewport * first = nullptr;
+	ImVec2 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+	ImVec2 hi{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+	for (const auto & layer: layers_)
+	{
+		if (layer.space != xr::spaces::world or layer.tooltip_viewport)
+			continue;
+
+		bool usable = modal_popup ? (window_intersects_viewport(modal_popup, layer) or layer.always_show_cursor)
+		                          : (&layer == &layers_.front());
+		if (not usable)
+			continue;
+
+		if (not first)
+			first = &layer;
+		lo.x = std::min<float>(lo.x, layer.vp_origin.x);
+		lo.y = std::min<float>(lo.y, layer.vp_origin.y);
+		hi.x = std::max<float>(hi.x, layer.vp_origin.x + layer.vp_size.x - 1);
+		hi.y = std::max<float>(hi.y, layer.vp_origin.y + layer.vp_size.y - 1);
+	}
+
+	if (not first)
+	{
+		p.button.drop();
+		io.MouseDrawCursor = false;
+		return;
+	}
+
+	bool modal = modal_popup != nullptr;
+	if (not p.position or modal != p.modal_popup_last_frame)
+		p.position = first->vp_center();
+	p.modal_popup_last_frame = modal;
+
+	ImVec2 position = *p.position;
+	position.x = std::clamp(position.x + p.pending_delta.x + p.velocity.x * io.DeltaTime, lo.x, hi.x);
+	position.y = std::clamp(position.y + p.pending_delta.y + p.velocity.y * io.DeltaTime, lo.y, hi.y);
+	p.position = position;
+	p.pending_delta = {0, 0};
+
+	io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+	io.AddMousePosEvent(position.x, position.y);
+	p.button.drain([&](bool pressed) { io.AddMouseButtonEvent(0, pressed); });
+	io.AddMouseButtonEvent(0, p.button.held);
+
+	float wheel_h = p.pending_scroll.x + p.scroll_velocity.x * io.DeltaTime;
+	float wheel_v = p.pending_scroll.y + p.scroll_velocity.y * io.DeltaTime;
+	p.pending_scroll = {0, 0};
+	if (wheel_h != 0 or wheel_v != 0)
+		io.AddMouseWheelEvent(wheel_h, wheel_v);
+
+	for (; p.escape_edges > 0; --p.escape_edges)
+	{
+		io.AddKeyEvent(ImGuiKey_Escape, true);
+		io.AddKeyEvent(ImGuiKey_Escape, false);
+	}
+
+	io.MouseDrawCursor = true;
+	ImGui::GetStyle().MouseCursorScale = external_cursor_scale;
+}
+
+void imgui_context::external_pointer_move(float dx, float dy)
+{
+	std::lock_guard lock(*external_pointer_lock);
+	external_pointer.active = true;
+	external_pointer.pending_delta.x += dx;
+	external_pointer.pending_delta.y += dy;
+}
+
+void imgui_context::external_pointer_set_velocity(float vx, float vy)
+{
+	std::lock_guard lock(*external_pointer_lock);
+	if (vx != 0 or vy != 0)
+		external_pointer.active = true;
+	external_pointer.velocity = {vx, vy};
+}
+
+void imgui_context::external_pointer_scroll(float h, float v)
+{
+	std::lock_guard lock(*external_pointer_lock);
+	external_pointer.active = true;
+	external_pointer.pending_scroll.x += h;
+	external_pointer.pending_scroll.y += v;
+}
+
+void imgui_context::external_pointer_set_scroll_velocity(float h, float v)
+{
+	std::lock_guard lock(*external_pointer_lock);
+	if (h != 0 or v != 0)
+		external_pointer.active = true;
+	external_pointer.scroll_velocity = {h, v};
+}
+
+void imgui_context::external_pointer_button(bool pressed)
+{
+	std::lock_guard lock(*external_pointer_lock);
+	external_pointer.active = true;
+	external_pointer.button.set(pressed);
+}
+
+void imgui_context::external_pointer_escape()
+{
+	std::lock_guard lock(*external_pointer_lock);
+	external_pointer.active = true;
+	external_pointer.escape_edges++;
 }
 
 imgui_context::viewport & imgui_context::layer(ImVec2 position)

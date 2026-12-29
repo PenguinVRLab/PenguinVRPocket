@@ -483,6 +483,8 @@ void scenes::stream::tracking()
 				tracking.interaction_profiles[1] = interaction_profile::none;
 				tracking.interaction_profiles[2] = interaction_profile::microsoft_xbox_controller;
 			}
+			if (external_gamepad_present())
+				tracking.interaction_profiles[2] = interaction_profile::microsoft_xbox_controller;
 
 			tracking.production_timestamp = t0;
 			tracking.timestamp = t0 + pattern[pattern_position].prediction_ns;

@@ -118,6 +118,13 @@ std::set<if_addr> get_if_addrs(int port)
 	return result;
 }
 
+std::set<if_addr> discovery_addrs()
+{
+	auto result = get_if_addrs(5353);
+	result.merge(get_if_addrs(0));
+	return result;
+}
+
 } // namespace
 
 static std::strong_ordering operator<=>(const in_addr & a, const in_addr & b) noexcept
@@ -218,6 +225,7 @@ private:
 
 	std::set<if_addr> addresses;
 	std::map<int, std::string> if_names; // socket fd to interface name
+	std::set<int> heard;
 
 	// pollfds[0] is used for inter-thread communication, the others are for mDNS
 	std::vector<pollfd> pollfds;
@@ -226,6 +234,7 @@ private:
 	void open_client_sockets()
 	{
 		close_client_sockets();
+		heard.clear();
 		for (const auto & addr: addresses)
 		{
 			int sock = std::visit(utils::overloaded{
@@ -453,7 +462,7 @@ public:
 			}
 		}
 
-		if (auto addr = get_if_addrs(5353); addr != addresses)
+		if (auto addr = discovery_addrs(); addr != addresses)
 		{
 			std::swap(addr, addresses);
 			open_client_sockets();
@@ -489,6 +498,8 @@ public:
 		{
 			if (pollfds[i].revents & POLLIN)
 			{
+				if (heard.insert(pollfds[i].fd).second)
+					spdlog::info("First mDNS packet received on {}", if_names[pollfds[i].fd]);
 				mdns_query_recv(pollfds[i].fd, buffer.data(), buffer.size(), query_callback, this, 0);
 			}
 		}
@@ -522,7 +533,7 @@ public:
 
 	dnssd_cache()
 	{
-		addresses = get_if_addrs(5353);
+		addresses = discovery_addrs();
 		open_client_sockets();
 	}
 

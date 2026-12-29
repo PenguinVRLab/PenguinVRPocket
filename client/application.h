@@ -364,6 +364,12 @@ public:
 		return instance().vk_queue;
 	}
 
+	static bool has_intent()
+	{
+		std::unique_lock _{instance().server_intent_mutex};
+		return instance().server_intent.has_value();
+	}
+
 	static std::optional<wivrn_discover::service> get_intent()
 	{
 		std::unique_lock _{instance().server_intent_mutex};

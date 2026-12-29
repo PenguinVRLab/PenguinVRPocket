@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "stream_stale_area.h"
 #include "vk/allocation.h"
 #include "wivrn_packets.h"
 #include <vulkan/vulkan_raii.hpp>
@@ -53,6 +54,7 @@ class stream_defoveator
 	std::vector<vk::raii::ImageView> output_image_views;
 	std::vector<vk::raii::Framebuffer> framebuffers;
 	vk::Extent2D output_extent;
+	stream_stale_area::tracker stale_area;
 
 	void ensure_vertices(size_t num_vertices);
 	vertex * get_vertices(size_t view);

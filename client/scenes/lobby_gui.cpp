@@ -35,6 +35,9 @@
 #endif
 #include "version.h"
 #include "xr/body_tracker.h"
+#ifdef __ANDROID__
+#include "android/local_network.h"
+#endif
 #include <algorithm>
 #include <cassert>
 #include <chrono> // IWYU pragma: keep
@@ -140,6 +143,7 @@ void scenes::lobby::gui_connecting(locked_notifiable<pin_request_data> & pin_req
 	{
 		async_session.cancel();
 		next_scene.reset();
+		resume.cancel();
 
 		pin_request->pin_cancelled = true;
 
@@ -241,7 +245,7 @@ void scenes::lobby::gui_connected(XrTime predicted_display_time)
 
 	if (next_scene->apps.draw_gui(*imgui_ctx, _("Disconnect")) == app_launcher::Cancel)
 	{
-		next_scene->exit();
+		next_scene->exit_by_player();
 		current_tab = tab::server_list;
 	}
 }
@@ -383,6 +387,10 @@ void scenes::lobby::gui_server_list()
 		ImGui::OpenPopup("add or edit server");
 	}
 	ImGui::SetCursorPos(hend);
+#ifdef __ANDROID__
+	if (local_network::refused())
+		ImGui::TextWrapped("%s", _("PenguinVRPocket needs the Nearby devices permission to find and reach your PC on the local network. Allow it in Settings > Apps > PenguinVRPocket > Permissions > Nearby devices.").c_str());
+#endif
 
 	std::multimap<std::string, std::string> sorted_cookies;
 	for (auto && [cookie, data]: config.servers)
@@ -805,8 +813,9 @@ void scenes::lobby::gui_debug()
 void scenes::lobby::gui_about()
 {
 	ImGui::PushFont(nullptr, constants::gui::font_size_large);
-	CenterTextH(std::string("WiVRn ") + wivrn::display_version());
+	CenterTextH(std::string("PenguinVRPocket ") + wivrn::display_version());
 	ImGui::PopFont();
+	CenterTextH("Based on WiVRn (GPL-3.0)");
 
 	ImGui::Dummy(ImVec2(0, 60));
 
@@ -855,7 +864,7 @@ void scenes::lobby::gui_first_run()
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {20, 40});
 
 	ImGui::PushFont(nullptr, constants::gui::font_size_large);
-	CenterTextH(_("Welcome to WiVRn"));
+	CenterTextH(_("Welcome to PenguinVRPocket"));
 	ImGui::PopFont();
 
 	config.set_feature(feature::hand_tracking, true);
@@ -911,7 +920,7 @@ void scenes::lobby::gui_licenses()
 	namespace ui = wivrn::ui;
 	const auto & t = ui::current();
 
-	ui::page_header(_S("Licenses"), _S("Open-source components bundled with WiVRn."));
+	ui::page_header(_S("Licenses"), _S("Open-source components bundled with PenguinVRPocket."));
 
 	// Components shipping a license file, probed once
 	static const std::vector<std::string> components = [] {

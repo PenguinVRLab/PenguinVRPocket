@@ -19,6 +19,7 @@
 #include "battery.h"
 #include "application.h"
 #include "scene.h"
+#include "utils/contain_exceptions.h"
 #include <chrono>
 #include <magic_enum.hpp>
 #include <spdlog/spdlog.h>
@@ -102,7 +103,9 @@ void battery::on_status_update(battery::device device, battery::battery_status &
 
 	if (std::shared_ptr<scene> s = application::instance().current_scene())
 	{
-		s->on_battery_update(device, new_status);
+		utils::contain_exceptions(
+		        [&] { s->on_battery_update(device, new_status); },
+		        [](const char * what) { spdlog::warn("battery status not passed to the scene: {}", what); });
 	}
 	statuses.at(device) = std::move(new_status);
 }

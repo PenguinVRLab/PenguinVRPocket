@@ -610,3 +610,11 @@ bool scene::on_input_scroll(float h, float v)
 {
 	return false;
 }
+bool scene::on_input_gamepad_button(gamepad_button button, bool pressed)
+{
+	return false;
+}
+bool scene::on_input_gamepad_axes(float left_x, float left_y, float right_x, float right_y, float hat_x, float hat_y)
+{
+	return false;
+}

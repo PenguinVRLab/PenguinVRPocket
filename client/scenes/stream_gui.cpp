@@ -357,7 +357,7 @@ void scenes::stream::gui_performance_metrics()
 		if (is_gui_interactable())
 			ImGui::Text("%s", _S("Press the grip button to move the window"));
 		else
-			ImGui::Text("%s", _S("Press both thumbsticks to display the WiVRn window"));
+			ImGui::Text("%s", _S("Press both thumbsticks to display the PenguinVRPocket window"));
 	}
 }
 
@@ -385,6 +385,7 @@ void scenes::stream::gui_compact_view()
 }
 
 static void send_settings_changed_packet(xr::session & session, wivrn_session * network, const configuration & config)
+try
 {
 	network->send_control(
 	        from_headset::settings_changed{
@@ -395,6 +396,12 @@ static void send_settings_changed_packet(xr::session & session, wivrn_session * 
 	                .mirror_gamepad = config.forward_gamepad,
 	                .enabled_body_parts = config.body_part_mask,
 	        });
+}
+catch (const std::exception & e)
+{
+	if (not scenes::stream::is_connection_lost(e))
+		throw;
+	spdlog::warn("the connection to the server is gone ({}): the settings were not sent", e.what());
 }
 
 void scenes::stream::gui_settings(float)
@@ -532,7 +539,7 @@ void scenes::stream::gui_applications()
 	if (now - running_application_req > 1'000'000'000)
 	{
 		running_application_req = now;
-		network_session->send_control(from_headset::get_running_applications{});
+		send_control_or_leave(from_headset::get_running_applications{});
 	}
 
 	wivrn::ui::page_header(_cS("page header title", "Applications"), _cS("page header subtitle", "Running XR applications on the server."));
@@ -586,7 +593,7 @@ void scenes::stream::gui_applications()
 
 			ImGui::SetCursorScreenPos(row.trailing(x, {stop_w, ctrl_h}));
 			if (wivrn::ui::button(stop_label, wivrn::ui::button_style::danger, {stop_w, 0}))
-				network_session->send_control(from_headset::stop_application{.id = app.id});
+				send_control_or_leave(from_headset::stop_application{.id = app.id});
 			if (ImGui::IsItemHovered())
 				imgui_ctx->tooltip(_S("Request to quit, may be ignored by the application"));
 			x -= stop_w + gap;
@@ -598,7 +605,7 @@ void scenes::stream::gui_applications()
 			}
 
 			if (row.clicked and interactive)
-				network_session->send_control(from_headset::set_active_application{.id = app.id});
+				send_control_or_leave(from_headset::set_active_application{.id = app.id});
 
 			wivrn::ui::end_list_row();
 			ImGui::PopID();
@@ -614,7 +621,7 @@ void scenes::stream::gui_toasts()
 
 	if (!toast->has_value())
 	{
-		ImGui::Text("%s", _S("Press both thumbsticks to display the WiVRn window"));
+		ImGui::Text("%s", _S("Press both thumbsticks to display the PenguinVRPocket window"));
 		return;
 	}
 
@@ -650,15 +657,15 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 
 		// Override session state if the GUI is interactable
 		if (not is_gui_interactable())
-			network_session->send_control(from_headset::session_state_changed{
+			send_control_or_leave(from_headset::session_state_changed{
 			        .state = application::get_session_state(),
 			});
 		else if (application::get_session_state() == XR_SESSION_STATE_FOCUSED)
-			network_session->send_control(from_headset::session_state_changed{
+			send_control_or_leave(from_headset::session_state_changed{
 			        .state = XR_SESSION_STATE_VISIBLE,
 			});
 
-		network_session->send_control(from_headset::stream_tab_changed{.tab = new_status});
+		send_control_or_leave(from_headset::stream_tab_changed{.tab = new_status});
 	}
 
 	bool interactable = true;
@@ -940,7 +947,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 
 		if (request_disconnect)
 		{
-			network_session->send_control(from_headset::get_running_applications{});
+			send_control_or_leave(from_headset::get_running_applications{});
 			ImGui::OpenPopup("confirm disconnect");
 		}
 
@@ -975,15 +982,15 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			if (button(kill_apps, wivrn::ui::button_style::danger, {kill_apps_w, 0}))
 			{
 				for (const auto & app: running_applications.lock()->applications)
-					network_session->send_control(from_headset::stop_application{.id = app.id});
-				exit();
+					send_control_or_leave(from_headset::stop_application{.id = app.id});
+				exit_by_player();
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
 
 			if (button(disconnect_only, wivrn::ui::button_style::primary, {disconnect_only_w, 0}))
 			{
-				exit();
+				exit_by_player();
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
@@ -1005,7 +1012,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			if (wivrn::ui::nav_item(ICON_FA_ROCKET, _cS("tab label", "Start"), false))
 			{
 				apps.reset();
-				network_session->send_control(from_headset::get_application_list{
+				send_control_or_leave(from_headset::get_application_list{
 				        .language = application::get_messages_info().language,
 				        .country = application::get_messages_info().country,
 				        .variant = application::get_messages_info().variant,

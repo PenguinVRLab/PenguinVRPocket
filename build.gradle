@@ -82,7 +82,7 @@ tasks.register("generatePngs", GeneratePngsTask) {
     group = "Custom"
 
     // configure defaults
-    svg.set(layout.projectDirectory.file("images/wivrn.svg"))
+    svg.set(layout.projectDirectory.file("images/penguinvrpocket.svg"))
     outputDir.set(layout.buildDirectory.dir("generated_resources"))
 
     if (project.hasProperty("wivrn_css")) {
@@ -103,12 +103,12 @@ android {
     }
 
     defaultConfig {
-        applicationId "org.meumeu.wivrn"
+        applicationId "com.penguinvrlabs.penguinvrpocket"
         // for Vulkan, need at least 24
         // for AImage_getHardwareBuffer, API 26
         minSdkVersion 29
-        compileSdkVersion 34
-        targetSdkVersion 32 // for Oculus Store
+        compileSdkVersion 37
+        targetSdkVersion 37
 
         versionName = project.hasProperty('wivrn_version') ? wivrn_version : "1.0"
         versionCode = project.hasProperty('wivrn_versionCode') ? wivrn_versionCode.toInteger() : 1
@@ -150,7 +150,7 @@ android {
                           ] +
                           fetchcontentBaseDir +
                           compilerLauncher
-                resValue "string", "app_name", project.hasProperty('wivrn_app_name') ? project.wivrn_app_name : "WiVRn Local"
+                resValue "string", "app_name", project.hasProperty('wivrn_app_name') ? project.wivrn_app_name : "PenguinVRPocket"
                 abiFilters 'arm64-v8a'//, 'x86_64'
             }
 

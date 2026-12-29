@@ -25,6 +25,8 @@
 #include "libcurl.h"
 #include "scene.h"
 #include "scenes/lobby_keyboard.h"
+#include "scenes/stream_resume.h"
+#include "utils/button_edges.h"
 #include "utils/mapped_file.h"
 #include "utils/thread_safe.h"
 #include "wivrn_config.h"
@@ -34,6 +36,7 @@
 #include <openxr/openxr.h>
 
 #include <compare>
+#include <mutex>
 #include <optional>
 #include <uni_algo/case.h>
 #include <vector>
@@ -63,6 +66,15 @@ class lobby : public scene_impl<lobby>
 	std::shared_ptr<stream> next_scene;
 	std::string server_name;
 	bool autoconnect_enabled = true;
+
+	stream_resume::policy resume;
+	std::optional<configuration::server_data> last_connect;
+	bool resume_is_connecting = false;
+	bool connect_is_automatic = false;
+	bool last_connect_automatic = false;
+	void resume_attempt_failed();
+	void resume_on_focus();
+	void resume_tick();
 
 	// Last known uinput forwarding state of the connected server, kept after disconnection so the
 	// settings can warn that forwarded keyboard and mouse will not reach the server.
@@ -262,6 +274,23 @@ class lobby : public scene_impl<lobby>
 
 	crypto::key keypair;
 
+	struct external_input_state
+	{
+		float stick_x = 0, stick_y = 0;
+		float hat_x = 0, hat_y = 0;
+		int dpad_x = 0, dpad_y = 0;
+		int arrow_x = 0, arrow_y = 0;
+		float scroll = 0;
+
+		float move_x = 0, move_y = 0;
+		float wheel_h = 0, wheel_v = 0;
+		button_edges button;
+		int escapes = 0;
+	};
+	std::mutex external_input_lock;
+	external_input_state external_input;
+	void forward_external_input();
+
 public:
 	virtual ~lobby();
 	lobby();
@@ -271,6 +300,15 @@ public:
 	void on_focused() override;
 	void on_xr_event(const xr::event &) override;
 	void on_battery_update(battery::device device, const battery::battery_status &) override;
+
+	bool on_input_key_down(uint8_t key_code) override;
+	bool on_input_key_up(uint8_t key_code) override;
+	bool on_input_mouse_move(float x, float y) override;
+	bool on_input_button_down(uint8_t button) override;
+	bool on_input_button_up(uint8_t button) override;
+	bool on_input_scroll(float h, float v) override;
+	bool on_input_gamepad_button(gamepad_button button, bool pressed) override;
+	bool on_input_gamepad_axes(float left_x, float left_y, float right_x, float right_y, float hat_x, float hat_y) override;
 
 	static meta & get_meta_scene();
 };

@@ -18,6 +18,7 @@
  */
 
 #include "application.h"
+#include "scenes/stream_blank_frames.h"
 
 #include "openxr/openxr.h"
 #include "scene.h"
@@ -57,6 +58,7 @@
 #ifdef __ANDROID__
 #include "utils/named_thread.h"
 #include <android/native_activity.h>
+#include <android/window.h>
 #include <sys/system_properties.h>
 
 #include "android/jnipp.h"
@@ -1438,6 +1440,12 @@ void application::initialize()
 	             xr_instance.get_runtime_version(),
 	             xr::to_string(xr_instance.get_api_version()));
 
+	if (runtime_hmd_traits.discard_frame and not stream_blank_frames::runtime_reshows_discarded_frames(xr_instance.get_runtime_name()))
+	{
+		spdlog::info("This runtime shows black for a discarded frame: every frame will be submitted (discard_frame off)");
+		runtime_hmd_traits.discard_frame = false;
+	}
+
 	xr_system_id = xr::system(xr_instance, app_info.formfactor);
 	spdlog::info("Created OpenXR system for form factor {}", xr::to_string(app_info.formfactor));
 
@@ -1725,6 +1733,8 @@ application::application(application_info info) :
 	};
 
 	wifi = wifi_lock::make_wifi_lock(app_info.native_app->activity->clazz);
+
+	ANativeActivity_setWindowFlags(app_info.native_app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
 
 	// Initialize the loader for this platform
 	PFN_xrInitializeLoaderKHR initializeLoader = nullptr;

@@ -66,6 +66,7 @@
 #endif
 
 #ifdef __ANDROID__
+#include "android/local_network.h"
 #include "android/usb.h"
 #endif
 
@@ -362,6 +363,10 @@ std::unique_ptr<wivrn_session> scenes::lobby::connect_to_session(wivrn_discover:
 
 void scenes::lobby::update_server_list()
 {
+#ifdef __ANDROID__
+	if (not discover and local_network::allowed())
+		discover.emplace();
+#endif
 	if (not discover)
 		return;
 
@@ -430,6 +435,12 @@ void scenes::lobby::connect(const configuration::server_data & data)
 {
 	server_name = data.service.name;
 	async_error.reset();
+	if (not resume_is_connecting)
+	{
+		resume.cancel();
+		last_connect_automatic = connect_is_automatic;
+	}
+	last_connect = data;
 
 	async_session = utils::async<std::unique_ptr<wivrn_session>, std::string>(
 	        [this](auto token, wivrn_discover::service service, bool manual) {
@@ -886,8 +897,11 @@ void scenes::lobby::render(const XrFrameState & frame_state)
 			spdlog::error("Error connecting to server: {}", e.what());
 			async_session.cancel();
 			async_error = e.what();
+			resume_attempt_failed();
 		}
 	}
+
+	resume_tick();
 
 	if (next_scene)
 	{
@@ -911,25 +925,35 @@ void scenes::lobby::render(const XrFrameState & frame_state)
 	update_server_list();
 
 	imgui_ctx->set_current();
+	if (async_error && !async_session.valid() && !next_scene && application::has_intent())
+	{
+		spdlog::info("A link arrived: closing the window that shows \"{}\"", *async_error);
+		async_error.reset();
+	}
 	if (!async_session.valid() && !next_scene && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
 	{
 		if (auto intent = application::get_intent())
 		{
 			pin_request.lock()->pin = intent->pin;
+			connect_is_automatic = true;
 			connect(configuration::server_data{
 			        .manual = true,
 			        .service = *intent,
 			});
+			connect_is_automatic = false;
 		}
 		else
 		{
 			const auto & servers = application::get_config().servers;
 			for (auto && [cookie, data]: servers)
 			{
-				if (data.visible && (data.autoconnect || force_autoconnect) && data.compatible && autoconnect_enabled)
+				const bool reachable = (data.visible && data.compatible) || data.manual;
+				if (reachable && (data.autoconnect || force_autoconnect) && autoconnect_enabled)
 				{
 					autoconnect_enabled = false;
+					connect_is_automatic = true;
 					connect(data);
+					connect_is_automatic = false;
 					break;
 				}
 			}
@@ -1051,6 +1075,7 @@ void scenes::lobby::render(const XrFrameState & frame_state)
 	}
 #endif
 
+	forward_external_input();
 	std::vector<std::pair<int, XrCompositionLayerQuad>> imgui_layers = draw_gui(frame_state.predictedDisplayTime);
 
 #if WIVRN_CLIENT_DEBUG_MENU
@@ -1143,6 +1168,9 @@ void scenes::lobby::render(const XrFrameState & frame_state)
 void scenes::lobby::on_focused()
 {
 	recenter_gui = true;
+#ifdef __ANDROID__
+	local_network::recheck();
+#endif
 
 	auto & config = application::get_config();
 
@@ -1360,7 +1388,14 @@ void scenes::lobby::on_focused()
 	std::ranges::sort(local_environments, std::less{});
 
 	setup_passthrough();
+#ifdef __ANDROID__
+	if (local_network::allowed())
+		discover.emplace();
+	else
+		local_network::ask();
+#else
 	discover.emplace();
+#endif
 
 	session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_CPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
 	session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
@@ -1399,7 +1434,10 @@ void scenes::lobby::on_xr_event(const xr::event & event)
 	{
 		case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED:
 			if (event.state_changed.state == XR_SESSION_STATE_FOCUSED)
+			{
 				autoconnect_enabled = true;
+				resume_on_focus();
+			}
 			recenter_gui = true;
 			break;
 		case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING:

@@ -38,6 +38,11 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+
+namespace external_gamepad
+{
+struct android_axes;
+}
 #include <vector>
 #include <openxr/openxr.h>
 
@@ -218,6 +223,26 @@ public:
 	virtual bool on_input_button_down(uint8_t button);
 	virtual bool on_input_button_up(uint8_t button);
 	virtual bool on_input_scroll(float h, float v);
+
+	enum class gamepad_button : uint8_t
+	{
+		a,
+		b,
+		x,
+		y,
+		l1,
+		r1,
+		start,
+		select,
+		dpad_up,
+		dpad_down,
+		dpad_left,
+		dpad_right,
+	};
+	virtual bool on_input_gamepad_button(gamepad_button button, bool pressed);
+	virtual bool on_input_gamepad_axes(float left_x, float left_y, float right_x, float right_y, float hat_x, float hat_y);
+	virtual void on_input_gamepad_raw_key(int32_t, bool) {}
+	virtual void on_input_gamepad_raw_axes(const external_gamepad::android_axes &) {}
 
 	entt::registry world;
 
