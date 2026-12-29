@@ -1,0 +1,56 @@
+diff --git a/src/xrt/auxiliary/render/shaders/mesh.frag b/src/xrt/auxiliary/render/shaders/mesh.frag
+--- a/src/xrt/auxiliary/render/shaders/mesh.frag
++++ b/src/xrt/auxiliary/render/shaders/mesh.frag
+@@ -15,14 +15,29 @@ layout (binding = 0) uniform sampler2D t
+ layout (location = 0)  in vec2 in_ruv;
+ layout (location = 1)  in vec2 in_guv;
+ layout (location = 2)  in vec2 in_buv;
++layout (location = 3) flat in vec4 in_sub_rect;
+ layout (location = 0) out vec4 out_color;
+ 
+ 
++vec4 sample_sub_image(vec2 uv)
++{
++	vec2 lo = in_sub_rect.xy;
++	vec2 hi = in_sub_rect.zw;
++
++	vec2 inside = step(lo, uv) * step(uv, hi);
++
++	vec2 half_texel = 0.5 / vec2(textureSize(tex_sampler, 0));
++	vec2 mid = 0.5 * (lo + hi);
++	vec2 clamped = clamp(uv, min(lo + half_texel, mid), max(hi - half_texel, mid));
++
++	return texture(tex_sampler, clamped) * (inside.x * inside.y);
++}
++
+ void main()
+ {
+-	float r = texture(tex_sampler, in_ruv).x;
+-	float g = texture(tex_sampler, in_guv).y;
+-	float b = texture(tex_sampler, in_buv).z;
++	float r = sample_sub_image(in_ruv).x;
++	float g = sample_sub_image(in_guv).y;
++	float b = sample_sub_image(in_buv).z;
+ 
+ 	out_color = vec4(r, g, b, 1.0);
+ }
+diff --git a/src/xrt/auxiliary/render/shaders/mesh.vert b/src/xrt/auxiliary/render/shaders/mesh.vert
+--- a/src/xrt/auxiliary/render/shaders/mesh.vert
++++ b/src/xrt/auxiliary/render/shaders/mesh.vert
+@@ -25,6 +25,7 @@ layout (location = 1)  in vec4 in_guv_bu
+ layout (location = 0) out vec2 out_r_uv;
+ layout (location = 1) out vec2 out_g_uv;
+ layout (location = 2) out vec2 out_b_uv;
++layout (location = 3) flat out vec4 out_sub_rect;
+ 
+ out gl_PerVertex
+ {
+@@ -98,4 +99,8 @@ void main()
+ 	out_r_uv = r_uv;
+ 	out_g_uv = g_uv;
+ 	out_b_uv = b_uv;
++
++	vec2 sub_a = ubo.post_transform.xy;
++	vec2 sub_b = ubo.post_transform.xy + ubo.post_transform.zw;
++	out_sub_rect = vec4(min(sub_a, sub_b), max(sub_a, sub_b));
+ }

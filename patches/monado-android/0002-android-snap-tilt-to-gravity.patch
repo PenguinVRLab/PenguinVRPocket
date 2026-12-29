@@ -1,0 +1,71 @@
+diff --git a/src/xrt/drivers/android/android_sensors.c b/src/xrt/drivers/android/android_sensors.c
+--- a/src/xrt/drivers/android/android_sensors.c
++++ b/src/xrt/drivers/android/android_sensors.c
+@@ -161,6 +161,7 @@ android_sensor_callback(ASensorEvent *ev
+ 		os_mutex_lock(&d->lock);
+ 		d->last_accel = accel;
+ 		d->have_accel = true;
++		android_tilt_snap_on_accel(&d->tilt_snap, event->timestamp);
+ 		os_mutex_unlock(&d->lock);
+ 		break;
+ 	}
+@@ -178,10 +179,31 @@ android_sensor_callback(ASensorEvent *ev
+ 		if (d->have_accel) {
+ 			accel_for_fusion = d->last_accel;
+ 		}
++
++		bool wants_snap = false;
++		bool snapped = false;
++		float snap_angle = 0.0f;
++		const bool after_gap = android_tilt_snap_on_gyro(&d->tilt_snap, event->timestamp, &wants_snap);
++		if (after_gap) {
++			d->fusion.last.timestamp_ns = event->timestamp;
++		}
++		if (wants_snap && android_tilt_snap(&d->fusion.rot, &d->last_accel, &snap_angle)) {
++			android_tilt_snap_done(&d->tilt_snap);
++			d->fusion.grav.error_angle = 0.0f;
++			snapped = true;
++		}
++
+ 		m_imu_3dof_update(&d->fusion, event->timestamp, &accel_for_fusion, &gyro);
+ 
+ 		// Now done.
+ 		os_mutex_unlock(&d->lock);
++
++		if (snapped) {
++			ANDROID_INFO(d, "tilt snapped to gravity: turned %.1f degrees", snap_angle * 180.0 / M_PI);
++		}
++		if (after_gap) {
++			ANDROID_INFO(d, "the sensor events came back after a gap");
++		}
+ 		break;
+ 	}
+ 	default: ANDROID_TRACE(d, "Unhandled event type %d", event->type);
+@@ -374,6 +396,7 @@ android_device_create(void)
+ 	d->log_level = debug_get_log_option_android_log();
+ 
+ 	m_imu_3dof_init(&d->fusion, M_IMU_3DOF_USE_GRAVITY_DUR_20MS);
++	android_tilt_snap_init(&d->tilt_snap);
+ 
+ 	int ret = os_mutex_init(&d->lock);
+ 	if (ret != 0) {
+diff --git a/src/xrt/drivers/android/android_sensors.h b/src/xrt/drivers/android/android_sensors.h
+--- a/src/xrt/drivers/android/android_sensors.h
++++ b/src/xrt/drivers/android/android_sensors.h
+@@ -22,6 +22,8 @@
+ #include "util/u_logging.h"
+ #include "util/u_distortion.h"
+ 
++#include "android_tilt_snap.h"
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -43,6 +45,7 @@ struct android_device
+ 		struct m_imu_3dof fusion;
+ 		struct xrt_vec3 last_accel;
+ 		bool have_accel;
++		struct android_tilt_snap_state tilt_snap;
+ 	};
+ 
+ 	enum u_logging_level log_level;

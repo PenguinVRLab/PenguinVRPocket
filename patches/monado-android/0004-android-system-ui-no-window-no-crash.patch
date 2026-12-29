@@ -1,0 +1,14 @@
+diff --git a/src/xrt/auxiliary/android/src/main/java/org/freedesktop/monado/auxiliary/SystemUiController.kt b/src/xrt/auxiliary/android/src/main/java/org/freedesktop/monado/auxiliary/SystemUiController.kt
+--- a/src/xrt/auxiliary/android/src/main/java/org/freedesktop/monado/auxiliary/SystemUiController.kt
++++ b/src/xrt/auxiliary/android/src/main/java/org/freedesktop/monado/auxiliary/SystemUiController.kt
+@@ -75,8 +75,8 @@ class SystemUiController(view: View) {
+     private class WindowInsetsControllerImpl(view: View) : Impl(view) {
+         override fun hide() {
+             runOnUiThread {
+-                val controller = view.windowInsetsController
+-                controller!!.hide(
++                val controller = view.windowInsetsController ?: return@runOnUiThread
++                controller.hide(
+                     WindowInsets.Type.displayCutout() or
+                         WindowInsets.Type.statusBars() or
+                         WindowInsets.Type.navigationBars()
